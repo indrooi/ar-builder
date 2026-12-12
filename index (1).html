@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>باني الواقع المعزز</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#111;font-family:system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
+video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+#ui{position:fixed;left:0;right:0;bottom:0;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:6px;background:linear-gradient(transparent,#000b)}
+.row{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
+.row::-webkit-scrollbar{display:none}
+button{flex:0 0 auto;border:1.5px solid #fff5;background:#000a;color:#fff;border-radius:10px;font-size:15px;padding:9px 13px;font-family:inherit}
+button.on{border-color:#fff;background:#ffffff30}
+#hint,#stat{position:fixed;left:0;right:0;text-align:center;color:#fff;font-size:14px;text-shadow:0 1px 4px #000;pointer-events:none}
+#hint{top:calc(10px + env(safe-area-inset-top,0px))}#stat{top:calc(34px + env(safe-area-inset-top,0px))}
+#net{position:fixed;inset:0;background:#000d;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#fff;z-index:8;padding:20px;text-align:center}
+#net input{font-size:20px;padding:10px;width:160px;text-align:center;border-radius:10px;border:0}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#111;color:#fff;text-align:center;z-index:9;padding:20px}
+#start button{font-size:22px;background:#1e7f5c;padding:12px 34px}
+</style></head><body>
+<video id="v" playsinline muted autoplay></video>
+<div id="hint">اضغط على الأرض لوضع المجسم المختار</div><div id="stat"></div>
+<div id="ui">
+<div class="row" id="items"></div>
+<div class="row" id="mats"></div>
+<div class="row"><button id="mode">بناء</button><button id="rot">تدوير</button><button id="undo">الغاء</button><button id="clear">مسح الكل</button><button id="center">توسيط الاتجاه</button><button id="fw">امام</button><button id="bw">خلف</button><button id="net_b">اونلاين</button></div>
+</div>
+<div id="net"><h3>اللعب مع صديق</h3><button id="host">انشاء غرفة</button><div>او ادخل رمز صديقك</div><input id="code" inputmode="numeric" placeholder="الرمز"><button id="join">انضمام</button><div id="nst"></div><button id="nclose">اغلاق</button></div>
+<div id="start"><h2>باني الواقع المعزز</h2><p>سيفتح الكاميرا. حرّك جوالك حولك وابنِ مجسماتك، وتقدر تبني مع صديق عبر الاونلاين.</p><button id="go">ابدأ</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let cur='block',mat='wood',del=false,rot=0,gyro=false,yaw=0,pitch=-.35,off=null,curA=0;
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(65,1,.1,100);cam.position.set(0,1.5,2.5);
+const ren=new THREE.WebGLRenderer({alpha:true,antialias:true});ren.setClearColor(0,0);ren.setPixelRatio(Math.min(devicePixelRatio,2));
+ren.shadowMap.enabled=true;ren.shadowMap.type=THREE.PCFSoftShadowMap;ren.outputEncoding=THREE.sRGBEncoding;ren.toneMapping=THREE.ACESFilmicToneMapping;
+document.body.insertBefore(ren.domElement,$('hint'));
+scene.add(new THREE.HemisphereLight(0xffffff,0x6a6a70,.85));
+const dl=new THREE.DirectionalLight(0xfff2dd,1.1);dl.position.set(3,6,3);dl.castShadow=true;dl.shadow.mapSize.set(1024,1024);
+Object.assign(dl.shadow.camera,{left:-5,right:5,top:5,bottom:-5,near:1,far:20});dl.shadow.bias=-.0005;scene.add(dl);
+const grid=new THREE.GridHelper(12,24,0xffffff,0xffffff);grid.material.transparent=true;grid.material.opacity=.25;scene.add(grid);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(60,60).rotateX(-Math.PI/2),new THREE.ShadowMaterial({opacity:.4}));ground.receiveShadow=true;scene.add(ground);
+function resize(){ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}addEventListener('resize',resize);resize();
+// خامات واقعية مولدة بالكود
+function T(k){const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');
+g.fillStyle={wood:'#8a5a2b',brick:'#a8442f',stone:'#8b8b86',grass:'#4f8a35',metal:'#9aa0a6',bark:'#4a3322'}[k];g.fillRect(0,0,128,128);
+for(let i=0;i<1100;i++){g.fillStyle=Math.random()>.5?'rgba(255,255,255,.07)':'rgba(0,0,0,.1)';
+if(k=='wood'||k=='bark'||k=='metal')g.fillRect(Math.random()*128,Math.random()*128,1+Math.random(),8+Math.random()*30);else g.fillRect(Math.random()*128,Math.random()*128,2,2)}
+if(k=='brick'){g.fillStyle='#d8d2c4';for(let y=0;y<128;y+=32){g.fillRect(0,y,128,3);for(let x=(y/32%2)*32;x<128;x+=64)g.fillRect(x,y,3,32)}}
+if(k=='wood'){g.strokeStyle='rgba(60,30,10,.35)';for(let i=0;i<6;i++){g.beginPath();g.moveTo(i*22+Math.random()*8,0);g.bezierCurveTo(i*22+10,40,i*22-8,90,i*22+4,128);g.stroke()}}
+const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=4;t.encoding=THREE.sRGBEncoding;return t}
+const R={wood:.7,brick:.9,stone:.95,grass:1,metal:.35,bark:1},M={};
+for(const k in R){const t=T(k);M[k]=new THREE.MeshStandardMaterial({map:t,bumpMap:t,bumpScale:.8,roughness:R[k],metalness:k=='metal'?.8:0})}
+M.glass=new THREE.MeshPhysicalMaterial({color:0xcfe8ff,transparent:true,opacity:.3,roughness:.05});
+M.leaf=new THREE.MeshStandardMaterial({color:0x2f7d32,roughness:1,flatShading:true});
+M.black=new THREE.MeshStandardMaterial({color:0x151515,roughness:.45});
+M.screen=new THREE.MeshStandardMaterial({color:0x0a1818,roughness:.08,metalness:.4});
+M.shade=new THREE.MeshStandardMaterial({color:0xf3e3b8,emissive:0xffd98a,emissiveIntensity:.7,side:THREE.DoubleSide,roughness:.9});
+M.dark=new THREE.MeshStandardMaterial({color:0x5a3a1c,roughness:.75});
+const sh=o=>{o.castShadow=o.receiveShadow=true;return o};
+const bx=(w,h,d,m,x,y,z)=>{const o=sh(new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m));o.position.set(x,y,z);return o};
+const cy=(a,b,h,m,x,y,z,s=24)=>{const o=sh(new THREE.Mesh(new THREE.CylinderGeometry(a,b,h,s),m));o.position.set(x,y,z);return o};
+const G=(...c)=>{const g=new THREE.Group();c.forEach(x=>g.add(x));return g};
+const ITEMS={
+block:['مكعب',m=>G(bx(.5,.5,.5,M[m],0,.25,0))],
+wall:['جدار',()=>G(bx(.5,.5,.12,M.brick,0,.25,0))],
+window:['نافذة',()=>G(bx(.1,.5,.12,M.brick,-.2,.25,0),bx(.1,.5,.12,M.brick,.2,.25,0),bx(.3,.1,.12,M.brick,0,.05,0),bx(.3,.1,.12,M.brick,0,.45,0),bx(.3,.3,.015,M.glass,0,.25,0),bx(.3,.02,.04,M.wood,0,.25,0),bx(.02,.3,.04,M.wood,0,.25,0),bx(.36,.03,.17,M.stone,0,.015,.02))],
+door:['باب',()=>{const g=G(bx(.42,.9,.05,M.wood,0,.45,0),bx(.28,.34,.02,M.dark,0,.64,0),bx(.28,.34,.02,M.dark,0,.24,0),bx(.04,.92,.07,M.dark,-.22,.46,0),bx(.04,.92,.07,M.dark,.22,.46,0),bx(.48,.04,.07,M.dark,0,.92,0));const k=sh(new THREE.Mesh(new THREE.SphereGeometry(.025,16,12),M.metal));k.position.set(.14,.45,.04);g.add(k);return g}],
+chair:['كرسي',()=>G(bx(.4,.05,.4,M.wood,0,.28,0),...[[-1,-1],[1,-1],[-1,1],[1,1]].map(p=>bx(.05,.26,.05,M.dark,p[0]*.17,.13,p[1]*.17)),bx(.05,.4,.05,M.dark,-.17,.5,-.17),bx(.05,.4,.05,M.dark,.17,.5,-.17),bx(.4,.06,.04,M.wood,0,.7,-.17),bx(.3,.04,.03,M.wood,0,.6,-.17),bx(.3,.04,.03,M.wood,0,.5,-.17))],
+table:['طاولة',()=>G(bx(.9,.05,.6,M.wood,0,.55,0),bx(.8,.06,.02,M.dark,0,.49,.25),bx(.8,.06,.02,M.dark,0,.49,-.25),...[[-1,-1],[1,-1],[-1,1],[1,1]].map(p=>bx(.06,.52,.06,M.dark,p[0]*.4,.26,p[1]*.25)))],
+lamp:['مصباح',()=>{const s=sh(new THREE.Mesh(new THREE.CylinderGeometry(.1,.17,.2,28,1,true),M.shade));s.position.y=.62;const b=new THREE.Mesh(new THREE.SphereGeometry(.04,12,10),new THREE.MeshBasicMaterial({color:0xfff3c0}));b.position.y=.58;return G(cy(.14,.15,.03,M.metal,0,.015,0),cy(.015,.015,.5,M.metal,0,.28,0),s,b)}],
+tree:['شجرة',()=>{const f=(r,y)=>{const o=sh(new THREE.Mesh(new THREE.IcosahedronGeometry(r,1),M.leaf));o.position.y=y;return o};return G(cy(.05,.08,.55,M.bark,0,.27,0,12),f(.34,.75),f(.26,1.0),f(.18,1.2))}],
+tv:['تلفاز',()=>{const g=G(bx(.62,.46,.46,M.wood,0,.5,0),bx(.4,.32,.02,M.screen,-.08,.5,.235),bx(.44,.36,.01,M.black,-.08,.5,.23),...[0,1,2,3,4].map(i=>bx(.08,.01,.01,M.black,.23,.62-i*.04,.235)),...[[-1,-1],[1,-1],[-1,1],[1,1]].map(p=>cy(.025,.02,.1,M.black,p[0]*.25,.22,p[1]*.17,10)));
+[.5,.4].forEach(y=>{const k=cy(.03,.03,.03,M.metal,.23,y-.07,.24,16);k.rotation.x=Math.PI/2;g.add(k)});
+[-.15,.15].forEach(a=>{const t=cy(.007,.007,.4,M.metal,0,.9,0,6);t.position.set(a*.7,.9,0);t.rotation.z=-a*3;g.add(t)});return g}],
+crate:['صندوق',()=>G(bx(.44,.44,.44,M.wood,0,.25,0),...[[-1,-1],[1,-1],[-1,1],[1,1]].map(p=>bx(.06,.5,.06,M.dark,p[0]*.2,.25,p[1]*.2)),bx(.48,.05,.48,M.dark,0,.48,0),bx(.48,.05,.48,M.dark,0,.02,0))],
+barrel:['برميل',()=>{const r=y=>{const t=sh(new THREE.Mesh(new THREE.TorusGeometry(.215,.015,8,28),M.metal));t.rotation.x=Math.PI/2;t.position.y=y;return t};return G(cy(.2,.2,.52,M.wood,0,.26,0),cy(.23,.23,.3,M.wood,0,.26,0),r(.12),r(.4))}]};
+for(const k in ITEMS){const b=document.createElement('button');b.textContent=ITEMS[k][0];if(k==cur)b.className='on';b.onclick=()=>{cur=k;del=false;$('mode').textContent='بناء';[...$('items').children].forEach(x=>x.classList.toggle('on',x===b))};$('items').appendChild(b)}
+[['wood','خشب'],['brick','طوب'],['stone','حجر'],['grass','عشب'],['metal','معدن']].forEach(([k,n],i)=>{const b=document.createElement('button');b.textContent=n;if(!i)b.className='on';b.onclick=()=>{mat=k;cur='block';del=false;$('mode').textContent='بناء';[...$('mats').children].forEach(x=>x.classList.toggle('on',x===b));[...$('items').children].forEach(x=>x.classList.toggle('on',x.textContent=='مكعب'))};$('mats').appendChild(b)});
+const placed=[];
+function add(o,send){const g=ITEMS[o.k][1](o.m);g.position.set(o.x,o.y,o.z);g.rotation.y=o.r*Math.PI/2;g.userData.o=o;g.userData.u=o.u;scene.add(g);placed.push(g);if(send)bc({t:'add',o})}
+function rm(u,send){const i=placed.findIndex(p=>p.userData.u==u);if(i<0)return;scene.remove(placed[i]);placed.splice(i,1);if(send)bc({t:'del',u})}
+function clr(send){placed.splice(0).forEach(p=>scene.remove(p));if(send)bc({t:'clear'})}
+$('mode').onclick=()=>{del=!del;$('mode').textContent=del?'حذف':'بناء'};
+$('rot').onclick=()=>{rot=(rot+1)%4;$('stat').textContent='الدوران: '+rot*90+' درجة'};
+$('undo').onclick=()=>{const p=placed[placed.length-1];if(p)rm(p.userData.u,1)};
+$('clear').onclick=()=>clr(1);
+$('center').onclick=()=>{off=curA;yaw=0};
+function walk(d){const v=new THREE.Vector3();cam.getWorldDirection(v);v.y=0;v.normalize();cam.position.addScaledVector(v,d*.5)}
+$('fw').onclick=()=>walk(1);$('bw').onclick=()=>walk(-1);
+const gq=new THREE.Quaternion(),q1=new THREE.Quaternion(-Math.sqrt(.5),0,0,Math.sqrt(.5)),q2=new THREE.Quaternion(),zz=new THREE.Vector3(0,0,1);
+addEventListener('deviceorientation',e=>{if(e.alpha==null)return;gyro=true;const r=Math.PI/180;curA=e.alpha;if(off===null)off=e.alpha;
+const o=(screen.orientation?screen.orientation.angle:window.orientation||0)*r;
+gq.setFromEuler(new THREE.Euler(e.beta*r,(e.alpha-off)*r,-e.gamma*r,'YXZ'));gq.multiply(q1);gq.multiply(q2.setFromAxisAngle(zz,-o))});
+const ray=new THREE.Raycaster(),snap=v=>Math.round(v/.5)*.5;
+function root(o){while(o.parent!==scene)o=o.parent;return o}
+function tap(x,y){ray.setFromCamera({x:x/innerWidth*2-1,y:-(y/innerHeight)*2+1},cam);
+const h=ray.intersectObjects(placed.concat(ground),true)[0];if(!h)return;
+if(del){if(h.object!==ground)rm(root(h.object).userData.u,1);return}
+let p;if(h.object===ground)p=[snap(h.point.x),0,snap(h.point.z)];
+else{const r=root(h.object),n=h.face.normal.clone().transformDirection(h.object.matrixWorld);
+if(n.y>.5){const b=new THREE.Box3().setFromObject(r);p=[r.position.x,b.max.y,r.position.z]}
+else{const a=Math.abs(n.x)>Math.abs(n.z)?[Math.sign(n.x)*.5,0]:[0,Math.sign(n.z)*.5];p=[r.position.x+a[0],r.position.y,r.position.z+a[1]]}}
+if(placed.some(b=>Math.abs(b.position.x-p[0])<.2&&Math.abs(b.position.y-p[1])<.2&&Math.abs(b.position.z-p[2])<.2))return;
+add({u:Math.random().toString(36).slice(2),k:cur,m:mat,x:p[0],y:p[1],z:p[2],r:rot},1);$('hint').style.display='none'}
+let sx,sy,mv=false,d=false;const cv=ren.domElement;
+cv.addEventListener('pointerdown',e=>{sx=e.clientX;sy=e.clientY;mv=false;d=true});
+cv.addEventListener('pointermove',e=>{if(d&&Math.abs(e.clientX-sx)+Math.abs(e.clientY-sy)>8)mv=true});
+cv.addEventListener('pointerup',e=>{d=false;if(!mv)tap(e.clientX,e.clientY)});
+(function loop(){requestAnimationFrame(loop);if(gyro)cam.quaternion.copy(gq);else cam.rotation.set(pitch,-yaw,0,'YXZ');ren.render(scene,cam)})();
+// اونلاين مع صديق
+let peer,conns=[],host=false;const st=t=>{$('nst').textContent=t;$('stat').textContent=t};
+function bc(m,ex){conns.forEach(c=>c!==ex&&c.open&&c.send(m))}
+function wire(c){conns.push(c);c.on('open',()=>{st('متصل: '+conns.length+' صديق');if(host)c.send({t:'sync',l:placed.map(p=>p.userData.o)})});
+c.on('data',m=>{recv(m);if(host)bc(m,c)});c.on('close',()=>{conns=conns.filter(x=>x!==c);st('انقطع الاتصال')})}
+function recv(m){const has=u=>placed.some(p=>p.userData.u==u);
+if(m.t=='add'){if(!has(m.o.u))add(m.o,0)}else if(m.t=='del')rm(m.u,0);else if(m.t=='clear')clr(0);else if(m.t=='sync')m.l.forEach(o=>{if(!has(o.u))add(o,0)})}
+const ok=()=>{if(typeof Peer=='undefined'){st('الاونلاين غير متاح الان');return false}return true};
+$('net_b').onclick=()=>$('net').style.display='flex';$('nclose').onclick=()=>$('net').style.display='none';
+$('host').onclick=()=>{if(!ok())return;host=true;const c=String(Math.floor(1e4+Math.random()*9e4));peer=new Peer('arb-'+c);peer.on('open',()=>st('رمز غرفتك: '+c+' — اعطه لصديقك'));peer.on('connection',wire);peer.on('error',e=>st('خطأ: '+e.type))};
+$('join').onclick=()=>{if(!ok())return;peer=new Peer();peer.on('open',()=>wire(peer.connect('arb-'+$('code').value.trim())));peer.on('error',e=>st('خطأ: '+e.type))};
+$('go').onclick=async()=>{
+try{if(window.DeviceOrientationEvent&&typeof DeviceOrientationEvent.requestPermission==='function')await DeviceOrientationEvent.requestPermission()}catch(e){}
+try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});$('v').srcObject=s;$('v').play()}catch(e){$('hint').textContent='الكاميرا غير متاحة، اسمح لها من اعدادات المتصفح'}
+try{if(window.DeviceOrientationEvent&&typeof DeviceOrientationEvent.requestPermission==='function')await DeviceOrientationEvent.requestPermission()}catch(e){}
+$('start').remove();setTimeout(()=>{if(!gyro)$('stat').textContent='حساس الحركة غير مفعّل: اسمح له من اعدادات المتصفح'},2500)};
+</script></body></html>
